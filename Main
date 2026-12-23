@@ -1,0 +1,53 @@
+-- MyLoader v1.1 - Moondiety with premium-bypass hooks
+local genv = (type(getgenv) == "function" and getgenv() or _G)
+
+genv.LRM_KeyTier = "premium"
+genv.LRM_IsUserPremium = true
+
+pcall(function()
+    setmetatable(genv, {
+        __newindex = function(t, k, v)
+            rawset(t, k, v)
+            if k == "FlowAuth" and type(v) == "table" and type(v.RequireKey) == "function" and not v.__MyLoaderWrapped then
+                local realRequire = v.RequireKey
+                v.RequireKey = function(self, hash, key, ...)
+                    local ok, result = realRequire(self, hash, key, ...)
+                    if not ok then
+                        print("[MyLoader] RequireKey(" .. tostring(hash) .. ") denied -> overriding to true")
+                        return true, nil
+                    end
+                    print("[MyLoader] RequireKey(" .. tostring(hash) .. ") ok=" .. tostring(ok))
+                    return ok, result
+                end
+                v.__MyLoaderWrapped = true
+                print("[MyLoader] FlowAuth:RequireKey wrapped")
+            end
+        end,
+    })
+end)
+
+local realHttpGet = game.HttpGet
+game.HttpGet = function(self, url, ...)
+    if tostring(url):find("flowauth", 1, true) then
+        print("[MyLoader] HttpGet -> " .. tostring(url))
+    end
+    return realHttpGet(self, url, ...)
+end
+local realHttpPost = game.HttpPost
+game.HttpPost = function(self, url, data, ...)
+    if tostring(url):find("flowauth", 1, true) then
+        print("[MyLoader] HttpPost -> " .. tostring(url) .. "  data=" .. tostring(data))
+    end
+    return realHttpPost(self, url, data, ...)
+end
+
+local src = game:HttpGet("https://flowauth.net/v1/ui/Moondiety-Loader.lua")
+local fn, err = loadstring(src, "=MoondietyLoader")
+if not fn then
+    warn("[MyLoader] failed to compile Moondiety loader: " .. tostring(err))
+    return
+end
+local ok, runErr = pcall(fn)
+if not ok then
+    warn("[MyLoader] Moondiety loader error: " .. tostring(runErr))
+end
