@@ -11,9 +11,16 @@ local ourEnv = getfenv()
 
 -- Resolve `game` even if this chunk's env is missing it
 local G = game
-if not G and type(getgenv) == "function" then
-    local e = getgenv()
-    G = e.game or e.Game
+if not G then
+    if type(getgenv) == "function" then
+        local ok, e = pcall(getgenv)
+        if ok and type(e) == "table" then G = e.game or e.Game end
+    end
+    if not G and type(getrenv) == "function" then
+        local ok, e = pcall(getrenv)
+        if ok and type(e) == "table" then G = e.game or e.Game end
+    end
+    if not G and type(Game) ~= "nil" then G = Game end
 end
 
 local function httpGet(url)
@@ -46,7 +53,9 @@ local PROVIDE = {
     "rawlen", "rawset", "setmetatable", "getmetatable", "newproxy",
 }
 local provided = {}
-for k, v in pairs(ourEnv) do provided[k] = v end
+pcall(function()
+    for k, v in pairs(ourEnv) do provided[k] = v end
+end)
 for _, k in ipairs(PROVIDE) do
     if provided[k] == nil then
         local ok, v = pcall(function() return ourEnv[k] end)
@@ -60,14 +69,18 @@ local function patchChunk(fn)
     local ok, env = pcall(getfenv, fn)
     if ok and type(env) == "table" and env ~= ourEnv then
         for k, v in pairs(provided) do
-            if env[k] == nil then env[k] = v end
+            -- rawget/rawset: never trigger the executor's metatable chain on the chunk env
+            if rawget(env, k) == nil then
+                local set = pcall(rawset, env, k, v)
+                if not set then pcall(function() env[k] = v end) end
+            end
         end
     end
     return fn
 end
 
 -- Patch loadstring so nested loadstring() chunks are patched too.
-local realLoadstring = loadstring
+local realLoadstring = loadstring or load
 if type(realLoadstring) == "function" then
     loadstring = function(src, name, ...)
         local fn, err = realLoadstring(src, name, ...)
