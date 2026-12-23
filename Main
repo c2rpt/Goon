@@ -1,9 +1,8 @@
--- Goon / Moondiety loader — fixed for Opiumware's loadstring environment.
--- Why: the chunk returned by loadstring() in Opiumware has no `game` global, so the
--- loader's line 29 (`local realHttpGet = game.HttpGet`) dies with
--- "attempt to index nil with 'HttpGet'".
--- This hands the chunk our environment, and patches loadstring so every nested
--- loadstring() the Moondiety loader does gets the same treatment.
+-- Goon / Moondiety loader — fixed for Opiumware's loadstring environment (v2).
+-- v1 bug: it pointed the chunk's metatable __index back at our own env, which in
+-- Opiumware loops: "'__index' chain too long; possible loop".
+-- v2: no metatables at all — it copies the globals the loader needs straight into
+-- the chunk's env, and patches loadstring so nested loadstring() calls get it too.
 --
 -- Paste this whole file into Opiumware's editor and press Execute.
 
@@ -33,28 +32,51 @@ local function httpGet(url)
     error("Goon loader: no HTTP function available (game is nil in this executor?)")
 end
 
--- 1) Patch loadstring so chunks inherit our globals (game, getgenv, warn, ...)
-local realLoadstring = loadstring
+-- Collect the globals the loader may need, reading each through our own env
+-- (whatever metatable chain this executor uses) and storing raw copies.
+local PROVIDE = {
+    "game", "workspace", "script", "getgenv", "gethui", "getrenv",
+    "getfenv", "setfenv", "loadstring", "warn", "print", "request",
+    "http_request", "syn", "clc", "clientside", "Instance", "Vector3",
+    "Vector2", "CFrame", "Color3", "UDim", "UDim2", "Enum", "task",
+    "wait", "spawn", "delay", "tick", "os", "string", "table", "math",
+    "pcall", "xpcall", "error", "assert", "type", "tostring", "tonumber",
+    "ipairs", "pairs", "next", "select", "unpack", "typeof", "bit32",
+    "buffer", "coroutine", "debug", "utf8", "rawequal", "rawget",
+    "rawlen", "rawset", "setmetatable", "getmetatable", "newproxy",
+}
+local provided = {}
+for k, v in pairs(ourEnv) do provided[k] = v end
+for _, k in ipairs(PROVIDE) do
+    if provided[k] == nil then
+        local ok, v = pcall(function() return ourEnv[k] end)
+        if ok and v ~= nil then provided[k] = v end
+    end
+end
+if provided.game == nil and G then provided.game = G end
+
 local function patchChunk(fn)
     if type(fn) ~= "function" then return fn end
     local ok, env = pcall(getfenv, fn)
-    if ok and type(env) == "table" then
-        for k, v in pairs(ourEnv) do
+    if ok and type(env) == "table" and env ~= ourEnv then
+        for k, v in pairs(provided) do
             if env[k] == nil then env[k] = v end
         end
-        if env.game == nil and G then env.game = G end
-        pcall(setmetatable, env, { __index = ourEnv })
     end
     return fn
 end
+
+-- Patch loadstring so nested loadstring() chunks are patched too.
+local realLoadstring = loadstring
 if type(realLoadstring) == "function" then
     loadstring = function(src, name, ...)
         local fn, err = realLoadstring(src, name, ...)
         return patchChunk(fn), err
     end
+    provided.loadstring = loadstring
 end
 
--- 2) Fetch and run the Goon loader
+-- Fetch and run the Goon loader
 local src = httpGet(URL)
 local fn, err = realLoadstring(src, "Goon")
 if not fn then error("Goon loader: compile failed: " .. tostring(err)) end
@@ -64,4 +86,3 @@ local ok, runErr = pcall(fn)
 if not ok then
     warn("[Goon loader] script error: " .. tostring(runErr))
 end
-
